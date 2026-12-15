@@ -115,12 +115,41 @@ pub fn read_server_connect_handshake_response(
     }
 }
 
+/// A string that is zeroed when it is dropped, for text that can carry credentials.
+struct WipedString<const N: usize>(String<N>);
+
+impl<const N: usize> core::ops::Deref for WipedString<N> {
+    type Target = String<N>;
+
+    fn deref(&self) -> &String<N> {
+        &self.0
+    }
+}
+
+impl<const N: usize> core::ops::DerefMut for WipedString<N> {
+    fn deref_mut(&mut self) -> &mut String<N> {
+        &mut self.0
+    }
+}
+
+impl<const N: usize> Drop for WipedString<N> {
+    fn drop(&mut self) {
+        // SAFETY: zero bytes are valid UTF-8.
+        for byte in unsafe { self.0.as_mut_vec() }.iter_mut() {
+            // Volatile, so that the stores to a value about to die are not optimized away.
+            unsafe { core::ptr::write_volatile(byte, 0) };
+        }
+    }
+}
+
 pub fn build_connect_handshake_request(
     websocket_options: &WebSocketOptions,
     rng: &mut impl Rng,
     to: &mut [u8],
 ) -> Result<(usize, WebSocketKey)> {
-    let mut http_request: String<1024> = String::new();
+    // The additional headers can carry credentials, such as `Authorization: Basic ...`: the
+    // copy of the request on the stack is wiped on every return.
+    let mut http_request = WipedString(String::<1024>::new());
     let mut key_as_base64: [u8; 24] = [0; 24];
 
     let mut key: [u8; 16] = [0; 16];
